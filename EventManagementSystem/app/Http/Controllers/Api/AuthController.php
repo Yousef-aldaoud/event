@@ -3,42 +3,43 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
-use Illuminate\Support\Facades\Password;
-use Illuminate\Support\Str;
-use Illuminate\Support\Facades\Hash;
 use App\Models\User;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
 class AuthController extends Controller
 {
-    // تسجيل مستخدم جديد
     public function register(Request $request)
     {
         $request->validate([
             'name' => 'required|string|max:255',
             'email' => 'required|string|email|max:255|unique:users',
             'password' => 'required|string|min:6|confirmed',
-            'role' => 'sometimes|in:organizer,provider,admin',  // اختياري
+            'role' => 'sometimes|in:organizer,provider',
         ]);
 
         $user = User::create([
             'name' => $request->name,
             'email' => $request->email,
             'password' => Hash::make($request->password),
-            'role' => $request->role ?? 'organizer',  // افتراضي منظم
+            'role' => $request->role ?? 'organizer',
         ]);
 
         $token = $user->createToken('auth_token')->plainTextToken;
 
         return response()->json([
-            'user' => $user,
+            'user' => $this->userWithProfileImageUrl($user),
             'token' => $token,
-            'message' => 'Registration successful'
+            'message' => 'Registration successful',
         ], 201);
     }
-    // تسجيل دخول
+
     public function login(Request $request)
     {
         $request->validate([
@@ -56,28 +57,26 @@ class AuthController extends Controller
         $token = $user->createToken('auth_token')->plainTextToken;
 
         return response()->json([
-            'user' => $user,
+            'user' => $this->userWithProfileImageUrl($user),
             'token' => $token,
-            'message' => 'Login successful'
+            'message' => 'Login successful',
         ]);
     }
 
-    // تسجيل خروج
     public function logout(Request $request)
     {
         $request->user()->currentAccessToken()->delete();
 
         return response()->json([
-            'message' => 'Logged out successfully'
+            'message' => 'Logged out successfully',
         ]);
     }
 
-    // جلب بيانات المستخدم الحالي
     public function user(Request $request)
     {
-        return response()->json($request->user());
+        return response()->json($this->userWithProfileImageUrl($request->user()));
     }
-    // تغيير كلمة السر
+
     public function changePassword(Request $request)
     {
         $request->validate([
@@ -87,18 +86,16 @@ class AuthController extends Controller
 
         $user = auth()->user();
 
-        // التحقق من كلمة السر الحالية
         if (!Hash::check($request->current_password, $user->password)) {
             return response()->json(['message' => 'Current password is incorrect'], 400);
         }
 
-        // تحديث كلمة السر
         $user->password = Hash::make($request->new_password);
         $user->save();
 
         return response()->json(['message' => 'Password changed successfully']);
     }
-    // تعديل الملف الشخصي
+
     public function updateProfile(Request $request)
     {
         $request->validate([
@@ -120,10 +117,41 @@ class AuthController extends Controller
 
         return response()->json([
             'message' => 'Profile updated successfully',
-            'user' => $user
+            'user' => $this->userWithProfileImageUrl($user),
         ]);
     }
-    // حذف الحساب
+
+    public function updateProfileImage(Request $request)
+    {
+        $request->validate([
+            'image' => 'required|image|mimes:jpeg,png,jpg,gif,webp|max:8192',
+        ]);
+
+        $user = auth()->user();
+
+        if ($user->profile_image_path) {
+            Storage::disk('public')->delete($user->profile_image_path);
+        }
+
+        $path = $request->file('image')->store('profile_images', 'public');
+        $user->profile_image_path = $path;
+        $user->save();
+
+        return response()->json([
+            'message' => 'Profile image updated successfully',
+            'user' => $this->userWithProfileImageUrl($user),
+        ], 201);
+    }
+
+    private function userWithProfileImageUrl(User $user): User
+    {
+        $user->profile_image_url = $user->profile_image_path
+            ? request()->getSchemeAndHttpHost() . Storage::url($user->profile_image_path)
+            : null;
+
+        return $user;
+    }
+
     public function deleteAccount(Request $request)
     {
         $request->validate([
@@ -132,38 +160,51 @@ class AuthController extends Controller
 
         $user = auth()->user();
 
-        // التحقق من كلمة السر
         if (!Hash::check($request->password, $user->password)) {
             return response()->json(['message' => 'Password is incorrect'], 400);
         }
 
-        // حذف التوكنات أولاً
-        $user->tokens()->delete();
+        if ($user->profile_image_path) {
+            Storage::disk('public')->delete($user->profile_image_path);
+        }
 
-        // حذف المستخدم
+        $user->tokens()->delete();
         $user->delete();
 
         return response()->json(['message' => 'Account deleted successfully']);
     }
 
-
-    // إرسال رابط إعادة تعيين كلمة السر
     public function forgotPassword(Request $request)
     {
         $request->validate(['email' => 'required|email']);
 
-        $status = Password::sendResetLink(
-            $request->only('email')
-        );
+        $user = User::where('email', $request->email)->first();
 
-        if ($status === Password::RESET_LINK_SENT) {
-            return response()->json(['message' => 'Reset link sent to your email'], 200);
+        if (!$user) {
+            return response()->json(['message' => 'No account found with this email'], 404);
         }
 
-        return response()->json(['message' => 'Unable to send reset link'], 400);
+        $code = (string) random_int(100000, 999999);
+
+        DB::table('password_reset_tokens')->updateOrInsert(
+            ['email' => $request->email],
+            [
+                'token' => Hash::make($code),
+                'created_at' => now(),
+            ],
+        );
+
+        Mail::raw(
+            "Your password reset code is: {$code}\n\nThis code expires in 60 minutes.",
+            function ($message) use ($request) {
+                $message->to($request->email)
+                    ->subject('Password Reset Code');
+            },
+        );
+
+        return response()->json(['message' => 'Reset code sent to your email'], 200);
     }
 
-    // إعادة تعيين كلمة السر
     public function resetPassword(Request $request)
     {
         $request->validate([
@@ -172,20 +213,32 @@ class AuthController extends Controller
             'password' => 'required|string|min:6|confirmed',
         ]);
 
-        $status = Password::reset(
-            $request->only('email', 'password', 'password_confirmation', 'token'),
-            function ($user, $password) {
-                $user->forceFill([
-                    'password' => Hash::make($password),
-                    'remember_token' => Str::random(60),
-                ])->save();
-            }
-        );
+        $reset = DB::table('password_reset_tokens')
+            ->where('email', $request->email)
+            ->first();
 
-        if ($status === Password::PASSWORD_RESET) {
-            return response()->json(['message' => 'Password reset successfully'], 200);
+        if (!$reset || !Hash::check($request->token, $reset->token)) {
+            return response()->json(['message' => 'Invalid reset code or email'], 400);
         }
 
-        return response()->json(['message' => 'Invalid token or email'], 400);
+        if (now()->diffInMinutes($reset->created_at) > 60) {
+            DB::table('password_reset_tokens')->where('email', $request->email)->delete();
+            return response()->json(['message' => 'Reset code expired'], 400);
+        }
+
+        $user = User::where('email', $request->email)->first();
+
+        if (!$user) {
+            return response()->json(['message' => 'No account found with this email'], 404);
+        }
+
+        $user->forceFill([
+            'password' => Hash::make($request->password),
+            'remember_token' => Str::random(60),
+        ])->save();
+
+        DB::table('password_reset_tokens')->where('email', $request->email)->delete();
+
+        return response()->json(['message' => 'Password reset successfully'], 200);
     }
 }

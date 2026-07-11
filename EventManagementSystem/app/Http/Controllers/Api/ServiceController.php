@@ -13,10 +13,32 @@ use Illuminate\Support\Facades\Storage;
 
 class ServiceController extends Controller
 {
+    private function storageUrl(?string $path): ?string
+    {
+        if (!$path) {
+            return null;
+        }
+
+        return request()->getSchemeAndHttpHost() . Storage::url($path);
+    }
+
     // جلب كل الخدمات (للمزود الحالي)
     public function index()
     {
-        $services = Service::where('provider_id', auth()->id())->get();
+        $services = Service::where('provider_id', auth()->id())
+            ->with(['images', 'primaryImage'])
+            ->get();
+
+        foreach ($services as $service) {
+            foreach ($service->images as $image) {
+                $image->url = $this->storageUrl($image->image_path);
+            }
+            $service->images_url = $service->images->map(function ($img) {
+                return $this->storageUrl($img->image_path);
+            });
+            $service->primary_image_url = $this->storageUrl($service->primaryImage?->image_path);
+        }
+
         return response()->json($services);
     }
 
@@ -55,10 +77,15 @@ class ServiceController extends Controller
         }
 
         // إضافة روابط الصور
+        $service->load(['images', 'primaryImage']);
+        foreach ($service->images as $image) {
+            $image->url = $this->storageUrl($image->image_path);
+        }
+
         $service->images_url = $service->images->map(function ($img) {
-            return Storage::url($img->image_path);
+            return $this->storageUrl($img->image_path);
         });
-        $service->primary_image_url = $service->primaryImage ? Storage::url($service->primaryImage->image_path) : null;
+        $service->primary_image_url = $this->storageUrl($service->primaryImage?->image_path);
 
         return response()->json($service);
     }
@@ -123,9 +150,9 @@ class ServiceController extends Controller
         // إضافة روابط الصور لكل خدمة
         foreach ($services as $service) {
             $service->images_url = $service->images->map(function ($img) {
-                return Storage::url($img->image_path);
+                return $this->storageUrl($img->image_path);
             });
-            $service->primary_image_url = $service->primaryImage ? Storage::url($service->primaryImage->image_path) : null;
+            $service->primary_image_url = $this->storageUrl($service->primaryImage?->image_path);
         }
 
         return response()->json($services);
@@ -244,7 +271,7 @@ class ServiceController extends Controller
     public function uploadImage(Request $request, $id)
     {
         $request->validate([
-            'image' => 'required|image|mimes:jpeg,png,jpg,gif|max:2048',
+            'image' => 'required|image|mimes:jpeg,png,jpg,gif|max:8192',
             'is_primary' => 'boolean'
         ]);
 
@@ -268,7 +295,7 @@ class ServiceController extends Controller
 
         return response()->json([
             'image' => $image,
-            'url' => Storage::url($path)
+            'url' => $this->storageUrl($path)
         ], 201);
     }
 
@@ -279,7 +306,7 @@ class ServiceController extends Controller
         $images = $service->images()->get();
 
         foreach ($images as $image) {
-            $image->url = Storage::url($image->image_path);
+            $image->url = $this->storageUrl($image->image_path);
         }
 
         return response()->json($images);

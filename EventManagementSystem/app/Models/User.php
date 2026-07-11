@@ -23,6 +23,7 @@ class User extends Authenticatable
         'password',
         'wallet_balance',
         'role',
+        'profile_image_path',
     ];
 
     /**

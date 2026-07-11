@@ -39,6 +39,7 @@ Route::middleware('auth:sanctum')->group(function () {
     // -------------------- إدارة الحساب --------------------
     Route::post('/change-password', [AuthController::class, 'changePassword']);
     Route::put('/update-profile', [AuthController::class, 'updateProfile']);
+    Route::post('/update-profile-image', [AuthController::class, 'updateProfileImage']);
     Route::delete('/delete-account', [AuthController::class, 'deleteAccount']);
 
     // -------------------- إعدادات المستخدم --------------------
@@ -124,8 +125,10 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::prefix('events')->middleware('role:organizer,admin')->group(function () {
         Route::post('/{event}/services/{service}', [BookingController::class, 'book']);
         Route::get('/{event}/bookings', [BookingController::class, 'eventBookings']);
-        Route::delete('/bookings/{booking}/cancel', [BookingController::class, 'cancelBooking']);
     });
+
+    Route::delete('/bookings/{booking}/cancel', [BookingController::class, 'cancelBooking'])
+        ->middleware('role:organizer,admin');
 
     // -------------------- تحديث حالة الحجز (للمزود أو الأدمن) --------------------
     Route::put('/bookings/{booking}/status', [BookingController::class, 'updateStatus']);

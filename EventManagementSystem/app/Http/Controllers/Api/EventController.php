@@ -9,9 +9,25 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Date;
+use Illuminate\Support\Facades\Storage;
 
 class EventController extends Controller
 {
+    private function attachImageUrl($events)
+    {
+        foreach ($events as $event) {
+            $event->image_url = $event->image_path ? Storage::url($event->image_path) : null;
+        }
+
+        return $events;
+    }
+
+    private function attachSingleImageUrl(Event $event): Event
+    {
+        $event->image_url = $event->image_path ? Storage::url($event->image_path) : null;
+        return $event;
+    }
+
     public function index(Request $request)
     {
         $query = Event::where('user_id', auth()->id());
@@ -51,7 +67,7 @@ class EventController extends Controller
         $sortOrder = $request->get('sort_order', 'asc');
         $query->orderBy($sortBy, $sortOrder);
 
-        $events = $query->get();
+        $events = $this->attachImageUrl($query->get());
         return response()->json($events);
     }
     public function store(Request $request)
@@ -63,7 +79,12 @@ class EventController extends Controller
             'event_date' => 'required|date|after_or_equal:today',
             'location' => 'required|string',
             'guests_count' => 'required|integer|min:1',
+            'image' => 'nullable|image|mimes:jpeg,png,jpg,gif|max:2048',
         ]);
+
+        $imagePath = $request->hasFile('image')
+            ? $request->file('image')->store('events', 'public')
+            : null;
 
         $event = Event::create([
             'user_id' => Auth::id(),
@@ -73,10 +94,11 @@ class EventController extends Controller
             'event_date' => $request->event_date,
             'location' => $request->location,
             'guests_count' => $request->guests_count,
+            'image_path' => $imagePath,
             'status' => 'draft',
         ]);
 
-        return response()->json($event, 201);
+        return response()->json($this->attachSingleImageUrl($event), 201);
     }
 
     public function show($id)
@@ -91,7 +113,7 @@ class EventController extends Controller
             return response()->json(['message' => 'Unauthorized'], 403);
         }
 
-        return response()->json($event);
+        return response()->json($this->attachSingleImageUrl($event));
     }
 
     public function update(Request $request, $id)
@@ -118,7 +140,7 @@ class EventController extends Controller
         ]);
 
         $event->update($request->all());
-        return response()->json($event);
+        return response()->json($this->attachSingleImageUrl($event));
     }
 
     public function destroy($id)
@@ -152,7 +174,7 @@ class EventController extends Controller
             $query->where('budget', '<=', $request->max_budget);
         }
 
-        return response()->json($query->get());
+        return response()->json($this->attachImageUrl($query->get()));
     }
     // حاسبة الميزانية الذكية
     public function budgetCalculator(Request $request)
@@ -304,6 +326,6 @@ class EventController extends Controller
             $event->avg_rating = $event->averageRating();
         }
 
-        return response()->json($events);
+        return response()->json($this->attachImageUrl($events));
     }
 }

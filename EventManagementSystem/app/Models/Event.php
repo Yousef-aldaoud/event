@@ -17,6 +17,7 @@ class Event extends Model
         'event_date',
         'location',
         'guests_count',
+        'image_path',
         'is_public',
         'status'
     ];
